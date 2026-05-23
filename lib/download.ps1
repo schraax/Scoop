@@ -1,5 +1,7 @@
 # Description: Functions for downloading files
 
+. "$PSScriptRoot\credentials.ps1"
+
 ## Meta downloader
 
 function Invoke-ScoopDownload ($app, $version, $manifest, $bucket, $architecture, $dir, $use_cache = $true, $check_hash = $true) {
@@ -101,6 +103,17 @@ function Invoke-Download ($url, $to, $cookies, $progress) {
         }
         if ($cookies) {
             $wreq.Headers.Add('Cookie', (cookie_header $cookies))
+        }
+
+        # Inject Basic auth from the credential store when no Authorization
+        # header has been set yet. PRIVATE_HOSTS (below) can still override.
+        if (-not $wreq.Headers['Authorization']) {
+            $cred = Get-DownloadCredential -Uri ([System.Uri]$reqUrl)
+            if ($cred) {
+                $token = [Convert]::ToBase64String(
+                    [Text.Encoding]::ASCII.GetBytes("$($cred.Username):$($cred.Password)"))
+                $wreq.Headers['Authorization'] = "Basic $token"
+            }
         }
 
         get_config PRIVATE_HOSTS | Where-Object { $_ -ne $null -and $url -match $_.match } | ForEach-Object {
@@ -407,6 +420,14 @@ function Invoke-CachedAria2Download ($app, $version, $manifest, $architecture, $
             if (!$url.Contains('sourceforge.net')) {
                 $urlstxt_content += "    referer=$(strip_filename $url)`n"
             }
+
+            # Inject per-URL credentials for aria2 from the credential store
+            $aria2Cred = Get-DownloadCredential -Uri ([System.Uri](($try_url -split '#')[0]))
+            if ($aria2Cred) {
+                $urlstxt_content += "    http-user=$($aria2Cred.Username)`n"
+                $urlstxt_content += "    http-passwd=$($aria2Cred.Password)`n"
+            }
+
             $urlstxt_content += "    dir=$cachedir`n"
             $urlstxt_content += "    out=$($data.$url.cachename)`n"
         }
